@@ -57,6 +57,7 @@ func TestOauthProviderToLoginType(t *testing.T) {
 	assert.Equal(t, types.LoginTypeMicrosoft, oauthProviderToLoginType("microsoft"))
 	assert.Equal(t, types.LoginTypeGithub, oauthProviderToLoginType("github"))
 	assert.Equal(t, types.LoginTypeWeChat, oauthProviderToLoginType("wechat"))
+	assert.Equal(t, types.LoginTypeCodeberg, oauthProviderToLoginType(codebergProviderName))
 	assert.Equal(t, types.LoginTypeCustomOIDC, oauthProviderToLoginType("custom-oidc-xxx"))
 	assert.Equal(t, types.LoginTypeUnknown, oauthProviderToLoginType("bogus"))
 }
@@ -65,6 +66,7 @@ func TestGetEmailDomainAndProvider(t *testing.T) {
 	assert.Equal(t, "google.com", getEmailDomain("a@google.com"))
 	assert.Equal(t, "", getEmailDomain("noat"))
 	assert.Equal(t, "google", getProviderFromDomain("google.com"))
+	assert.Equal(t, codebergProviderName, getProviderFromDomain("codeberg.org"))
 	assert.Equal(t, "", getProviderFromDomain("unknown-domain.xyz"))
 	assert.Equal(t, "google", getProviderFromEmail("a@google.com"))
 	assert.Equal(t, "", getProviderFromEmail("a@unknown-domain.xyz"))

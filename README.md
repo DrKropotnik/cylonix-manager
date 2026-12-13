@@ -61,6 +61,13 @@ Manages core security components including:
 
 ## Development Commands
 
+### Codeberg Login
+
+Register an OAuth2 application on Codeberg with the callback URL
+`<manager-base-url>/manager/v2/login/oauth/callback`, then set
+`CODEBERG_LOGIN_CLIENT_ID` and `CODEBERG_LOGIN_CLIENT_SECRET` in the manager
+environment. Codeberg appears as a login provider when both values are set.
+
 ### Building
 
 - `make build` - Build the manager binary

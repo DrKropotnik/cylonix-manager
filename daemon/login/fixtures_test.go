@@ -118,6 +118,7 @@ func TestOauthProviderToLoginType_Comprehensive(t *testing.T) {
 		{"microsoft", types.LoginTypeMicrosoft},
 		{"github", types.LoginTypeGithub},
 		{"wechat", types.LoginTypeWeChat},
+		{"codeberg", types.LoginTypeCodeberg},
 		{"custom-oidc-foo", types.LoginTypeCustomOIDC},
 		{"unrecognized", types.LoginTypeUnknown},
 	}

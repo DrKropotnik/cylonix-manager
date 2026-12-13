@@ -61,6 +61,8 @@ sys_admin:
 
 # Optional oauth logins.
 # Provider with empty client ID or secret will be ignored.
+# Codeberg uses OAuth2 (not OIDC) and is configured with the
+# CODEBERG_LOGIN_CLIENT_ID and CODEBERG_LOGIN_CLIENT_SECRET environment variables.
 oauth_logins:
   - provider: google
     client_id: "$GOOGLE_LOGIN_CLIENT_ID"

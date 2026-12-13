@@ -44,6 +44,7 @@ func TestLoginType_ToModel_All(t *testing.T) {
 		{LoginTypeUsername, models.LoginTypeUsername},
 		{LoginTypeWeChat, models.LoginTypeWechat},
 		{LoginTypeCustomOIDC, models.LoginTypeCustomOidc},
+		{LoginTypeCodeberg, models.LoginType("codeberg")},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.m, c.t.ToModel(), string(c.t))
@@ -59,6 +60,7 @@ func TestLoginType_Provider(t *testing.T) {
 	assert.Equal(t, "keycloak", LoginTypeKeyCloak.Provider())
 	assert.Equal(t, "wechat", LoginTypeWeChat.Provider())
 	assert.Equal(t, "custom_oidc", LoginTypeCustomOIDC.Provider())
+	assert.Equal(t, "codeberg", LoginTypeCodeberg.Provider())
 	assert.Equal(t, "", LoginTypeUsername.Provider())
 }
 
@@ -163,6 +165,7 @@ func TestModelToLoginType(t *testing.T) {
 		{models.LoginTypeMicrosoft, LoginTypeMicrosoft},
 		{models.LoginTypeAccessKey, LoginTypeAccessKey},
 		{models.LoginTypeCustomOidc, LoginTypeCustomOIDC},
+		{models.LoginType("codeberg"), LoginTypeCodeberg},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.t, ModelToLoginType(c.m), string(c.m))

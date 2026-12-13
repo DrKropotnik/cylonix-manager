@@ -54,6 +54,8 @@ func (t LoginType) ToModel() models.LoginType {
 		return models.LoginTypeWechat
 	case LoginTypeCustomOIDC:
 		return models.LoginTypeCustomOidc
+	case LoginTypeCodeberg:
+		return models.LoginType("codeberg")
 	}
 	return models.LoginTypeUnknown
 }
@@ -73,6 +75,8 @@ func (t LoginType) Provider() string {
 		return "wechat"
 	case LoginTypeCustomOIDC:
 		return "custom_oidc"
+	case LoginTypeCodeberg:
+		return "codeberg"
 	}
 	return ""
 }
@@ -90,6 +94,7 @@ var (
 	LoginTypeMicrosoft  = LoginType(models.LoginTypeMicrosoft)
 	LoginTypeScan       = LoginType(models.LoginTypeScan)
 	LoginTypeCustomOIDC = LoginType(models.LoginTypeCustomOidc)
+	LoginTypeCodeberg   = LoginType("codeberg")
 	LoginTypeUnknown    = LoginType(models.LoginTypeUnknown)
 )
 
@@ -213,6 +218,8 @@ func ModelToLoginType(t models.LoginType) LoginType {
 		return LoginTypeAccessKey
 	case models.LoginTypeCustomOidc:
 		return LoginTypeCustomOIDC
+	case models.LoginType("codeberg"):
+		return LoginTypeCodeberg
 	}
 	return LoginTypeUnknown
 }

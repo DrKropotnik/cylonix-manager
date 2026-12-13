@@ -279,6 +279,13 @@ func (l *loginCredential) isValid() bool {
 
 func (h *handlerImpl) OauthLogins() ([]models.LoginType, error) {
 	list := utils.AuthProviders()
+	codebergConfigured, err := codebergLoginConfigured()
+	if err != nil {
+		return nil, fmt.Errorf("invalid Codeberg OAuth configuration: %w", err)
+	}
+	if codebergConfigured {
+		list = append(list, codebergProviderName)
+	}
 	return types.SliceMap(list, func(s string) (models.LoginType, error) {
 		return models.LoginType(s), nil
 	})
@@ -372,6 +379,16 @@ func (h *handlerImpl) OauthRedirectURL(auth interface{}, requestObject api.GetOa
 				}, nil
 			}
 		}
+	}
+
+	if *params.Provider == codebergProviderName {
+		return newOauthLoginRedirectURL(
+			nil, namespace, common.UserTypeUser, codebergProviderName,
+			optional.V(params.SessionID, ""),
+			optional.V(params.InvitationCode, ""),
+			optional.V(params.RedirectURL, ""),
+			appListeningPort, true, logger,
+		)
 	}
 
 	provider, err := utils.GetAuthProvider(namespace, *params.Provider)

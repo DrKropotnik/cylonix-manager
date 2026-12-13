@@ -4,15 +4,22 @@
 package login
 
 import (
+	"context"
+	"crypto/sha256"
 	"cylonix/sase/api/v2/models"
 	"cylonix/sase/daemon/common"
 	"cylonix/sase/daemon/db"
 	"cylonix/sase/daemon/db/types"
 	"cylonix/sase/pkg/optional"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +28,145 @@ import (
 	"github.com/cylonix/utils"
 	"github.com/cylonix/utils/oauth"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/oauth2"
 )
+
+const (
+	codebergProviderName     = "codeberg"
+	codebergAuthorizationURL = "https://codeberg.org/login/oauth/authorize"
+	codebergTokenURL         = "https://codeberg.org/login/oauth/access_token"
+	codebergUserURL          = "https://codeberg.org/api/v1/user"
+)
+
+var errCodebergLoginNotConfigured = errors.New("Codeberg login is not configured")
+
+func newCodebergOAuthConfig() (*oauth.Config, error) {
+	clientID, clientSecret, configured, err := codebergCredentials()
+	if err != nil {
+		return nil, err
+	}
+	if !configured {
+		return nil, errCodebergLoginNotConfigured
+	}
+	return &oauth.Config{
+		Provider:     codebergProviderName,
+		ConfigURL:    "https://codeberg.org",
+		RedirectURI:  utils.OauthCallbackURL(),
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	}, nil
+}
+
+func codebergOAuth2Config(config *oauth.Config) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     config.ClientID,
+		ClientSecret: config.ClientSecret,
+		RedirectURL:  config.RedirectURI,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  codebergAuthorizationURL,
+			TokenURL: codebergTokenURL,
+		},
+	}
+}
+
+func codebergAuthCodeURL(config *oauth.Config, state string) string {
+	return codebergOAuth2Config(config).AuthCodeURL(state)
+}
+
+type codebergProfile struct {
+	ID        int64  `json:"id"`
+	Login     string `json:"login"`
+	FullName  string `json:"full_name"`
+	Email     string `json:"email"`
+	AvatarURL string `json:"avatar_url"`
+}
+
+func codebergLoginName(userID int64) string {
+	hash := sha256.Sum256([]byte(strconv.FormatInt(userID, 10)))
+	return hex.EncodeToString(hash[:6]) + "@codeberg"
+}
+
+func fetchCodebergUser(
+	ctx context.Context,
+	client *http.Client,
+	userURL, namespace string,
+) (*oauth.User, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create Codeberg user request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch Codeberg user: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("%w: Codeberg rejected the access token", oauth.ErrUnauthorized)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("Codeberg user endpoint returned HTTP %d", resp.StatusCode)
+	}
+
+	var profile codebergProfile
+	decoder := json.NewDecoder(io.LimitReader(resp.Body, 1<<20))
+	if err := decoder.Decode(&profile); err != nil {
+		return nil, fmt.Errorf("decode Codeberg user profile: %w", err)
+	}
+	profile.Login = strings.TrimSpace(profile.Login)
+	if profile.ID <= 0 || profile.Login == "" {
+		return nil, fmt.Errorf("Codeberg user profile is missing an ID or login")
+	}
+
+	displayName := strings.TrimSpace(profile.FullName)
+	if displayName == "" {
+		displayName = profile.Login
+	}
+	email := strings.TrimSpace(profile.Email)
+	return &oauth.User{
+		Namespace:     namespace,
+		Provider:      codebergProviderName,
+		UserID:        strconv.FormatInt(profile.ID, 10),
+		LoginName:     codebergLoginName(profile.ID),
+		DisplayName:   displayName,
+		Email:         email,
+		ProfilePicURL: profile.AvatarURL,
+	}, nil
+}
+
+func codebergUserFromCode(code, namespace string, config *oauth.Config) (*oauth.User, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	oauth2Config := codebergOAuth2Config(config)
+	token, err := oauth2Config.Exchange(ctx, code)
+	if err != nil {
+		return nil, fmt.Errorf("%w: Codeberg token exchange failed: %v", oauth.ErrUnauthorized, err)
+	}
+	client := oauth2Config.Client(ctx, token)
+	return fetchCodebergUser(ctx, client, codebergUserURL, namespace)
+}
+
+func codebergLoginConfigured() (bool, error) {
+	_, _, configured, err := codebergCredentials()
+	if err != nil {
+		return false, err
+	}
+	return configured, nil
+}
+
+func codebergCredentials() (clientID, clientSecret string, configured bool, err error) {
+	clientID = strings.TrimSpace(os.Getenv("CODEBERG_LOGIN_CLIENT_ID"))
+	clientSecret = os.Getenv("CODEBERG_LOGIN_CLIENT_SECRET")
+	if clientID == "" && clientSecret == "" {
+		return "", "", false, nil
+	}
+	if clientID == "" || clientSecret == "" {
+		return "", "", false, fmt.Errorf("both CODEBERG_LOGIN_CLIENT_ID and CODEBERG_LOGIN_CLIENT_SECRET are required")
+	}
+	return clientID, clientSecret, true, nil
+}
 
 func oauthProviderToLoginType(provider string) types.LoginType {
 	switch provider {
@@ -35,6 +180,8 @@ func oauthProviderToLoginType(provider string) types.LoginType {
 		return types.LoginTypeGithub
 	case oauth.SignInWithWeChat:
 		return types.LoginTypeWeChat
+	case codebergProviderName:
+		return types.LoginTypeCodeberg
 	case oauth.KeyCloakAdminLogin:
 		return types.LoginTypeUsername
 	case oauth.KeyCloakUserLogin:
@@ -77,9 +224,22 @@ func newOauthLoginRedirectURL(
 	providerName, stateTokenID, invitationCode, redirectURL string,
 	appListeningPort int, updateStateTokenData bool, logger *logrus.Entry,
 ) (*models.RedirectURLConfig, error) {
-	config := provider.Config(namespace)
-	if config.ConfigURL == "" {
-		return nil, common.ErrInternalErr
+	var config *oauth.Config
+	if providerName == codebergProviderName {
+		var err error
+		config, err = newCodebergOAuthConfig()
+		if err != nil {
+			logger.WithError(err).Errorln("Failed to create Codeberg OAuth configuration.")
+			return nil, common.ErrInternalErr
+		}
+	} else {
+		if provider == nil {
+			return nil, common.ErrInternalErr
+		}
+		config = provider.Config(namespace)
+		if config.ConfigURL == "" {
+			return nil, common.ErrInternalErr
+		}
 	}
 	stateTokenData := &utils.OauthStateTokenData{
 		Namespace:        namespace,
@@ -126,10 +286,16 @@ func newOauthLoginRedirectURL(
 		logger.WithField("state", stateTokenID).Debugln("saved oauth state")
 	}
 	state := stateTokenID
-	redirect, err := config.AuthCodeURL(state)
-	if err != nil {
-		logger.WithError(err).Errorln("Failed to get auth code URL")
-		return nil, common.ErrInternalErr
+	var redirect string
+	var err error
+	if providerName == codebergProviderName {
+		redirect = codebergAuthCodeURL(config, state)
+	} else {
+		redirect, err = config.AuthCodeURL(state)
+		if err != nil {
+			logger.WithError(err).Errorln("Failed to get auth code URL")
+			return nil, common.ErrInternalErr
+		}
 	}
 	logger.WithField("redirect", redirect).Debugln("oauth login redirect url generated")
 	return &models.RedirectURLConfig{
@@ -184,8 +350,8 @@ func newOauthSession(code, state string, logger *logrus.Entry) (*oauthSession, e
 		userType:    stateTokenData.UserType,
 		state:       stateTokenData,
 		redirectURL: optional.NilIfEmptyStringP(stateTokenData.RedirectURL),
-		logger:      logger.WithField(ulog.Namespace, stateTokenData.Namespace).
-							WithField("provider", stateTokenData.Provider),
+		logger: logger.WithField(ulog.Namespace, stateTokenData.Namespace).
+			WithField("provider", stateTokenData.Provider),
 	}, nil
 }
 
@@ -333,36 +499,43 @@ func (s *oauthSession) setOauthUser() error {
 		log.WithError(err).Debugln("Invalid custom auth provider ID format.")
 		return err
 	}
-	var p oauth.Provider
-	if customAuthID != nil {
-		authProvider, err := db.GetAuthProviderByID(s.namespace, *customAuthID)
-		if err != nil {
-			log.WithError(err).Debugln("Custom auth provider not found.")
-			return err
+	var user *oauth.User
+	var config *oauth.Config
+	if customAuthID == nil && s.provider == codebergProviderName {
+		config, err = newCodebergOAuthConfig()
+		if err == nil {
+			user, err = codebergUserFromCode(s.code, s.namespace, config)
 		}
-		p, err = oauth.NewOAuth(oauth.Config{
-			Provider:     s.provider,
-			ClientID:     authProvider.ClientID,
-			ClientSecret: authProvider.ClientSecret,
-			ConfigURL:    authProvider.IssuerURL,
-		})
 	} else {
-		p, err = utils.GetAuthProvider(s.namespace, s.provider)
+		var p oauth.Provider
+		if customAuthID != nil {
+			authProvider, err := db.GetAuthProviderByID(s.namespace, *customAuthID)
+			if err != nil {
+				log.WithError(err).Debugln("Custom auth provider not found.")
+				return err
+			}
+			p, err = oauth.NewOAuth(oauth.Config{
+				Provider:     s.provider,
+				ClientID:     authProvider.ClientID,
+				ClientSecret: authProvider.ClientSecret,
+				ConfigURL:    authProvider.IssuerURL,
+			})
+		} else {
+			p, err = utils.GetAuthProvider(s.namespace, s.provider)
+		}
+		if err == nil {
+			config = p.Config(s.namespace)
+			user, err = p.User(&oauth.Session{
+				Provider:   s.provider,
+				Namespace:  s.namespace,
+				Code:       s.code,
+				Username:   s.username,
+				Password:   s.password,
+				RawIDToken: s.rawIDToken,
+				Logger:     log,
+			})
+		}
 	}
-	if err != nil {
-		log.WithError(err).Debugln("oauth login get auth provider.")
-		return err
-	}
-	config := p.Config(s.namespace)
-	user, err := p.User(&oauth.Session{
-		Provider:   s.provider,
-		Namespace:  s.namespace,
-		Code:       s.code,
-		Username:   s.username,
-		Password:   s.password,
-		RawIDToken: s.rawIDToken,
-		Logger:     log,
-	})
 	log.WithError(err).Debugln("oauth login set user.")
 	if err != nil {
 		return err
@@ -585,6 +758,9 @@ var emailDomainToProvider = map[string]string{
 
 	// GitHub domains
 	"github.com": "github",
+
+	// Codeberg domains
+	"codeberg.org": codebergProviderName,
 }
 
 func getEmailDomain(email string) string {
